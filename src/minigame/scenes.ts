@@ -106,6 +106,7 @@ export class MiniGameApp {
   public junqi: JunqiLocalSession = createJunqiSession('FLIP');
 
   // Create Room draft
+  public draftRoomId = '';
   public draftGameType: OnlineGameType = 'GOMOKU';
   public draftXiangqiSub: XiangqiSubMode = 'STANDARD';
   public draftJunqiSub: JunqiSubMode = 'FLIP';
@@ -423,6 +424,10 @@ export class MiniGameApp {
     }
 
     this.renderBottomNav(ctx, m, navH);
+
+    if (this.modal === 'CREATE_ROOM' && this.online.state.room) {
+      this.modal = 'NONE';
+    }
 
     if (this.modal !== 'NONE') {
       this.renderModal(ctx, m);
@@ -1785,6 +1790,7 @@ export class MiniGameApp {
       { x: r.x, y, w: halfW, h: 38 },
       '创建新棋室',
       () => {
+        this.draftRoomId = '';
         this.modal = 'CREATE_ROOM';
         soundFX.playSelect();
         this.markDirty();
@@ -1798,7 +1804,7 @@ export class MiniGameApp {
       { x: r.x + halfW + 8, y, w: halfW, h: 38 },
       '房号直达',
       () => {
-        promptEditableModal('输入 6 位房间号', '', '例如 A7K9P2', (code) => {
+        promptEditableModal('输入 6 位数字房间号', '', '例如 888666', (code) => {
           this.online.joinRoom(code);
         });
       },
@@ -2714,6 +2720,85 @@ export class MiniGameApp {
           this.markDirty();
         }
       );
+      cy += 48;
+
+      const isRoomIdValid = /^\d{6}$/.test(this.draftRoomId);
+      drawEllipsisText(
+        ctx,
+        '房间号（须输入 6 位数字）',
+        bodyRect.x,
+        cy + 10,
+        bodyRect.w,
+        PALETTE.inkMuted,
+        '600 11px sans-serif'
+      );
+      cy += 22;
+
+      const inputRect: Rect = { x: bodyRect.x, y: cy, w: bodyRect.w, h: 38 };
+      fillRoundRect(
+        ctx,
+        inputRect.x,
+        inputRect.y,
+        inputRect.w,
+        inputRect.h,
+        8,
+        PALETTE.white,
+        isRoomIdValid ? PALETTE.teal : PALETTE.cinnabar,
+        1.2
+      );
+      drawEllipsisText(
+        ctx,
+        isRoomIdValid
+          ? this.draftRoomId.split('').join(' ')
+          : this.draftRoomId
+          ? `${this.draftRoomId}（需满 6 位数字）`
+          : '点击输入 6 位数字房间号',
+        inputRect.x + 12,
+        inputRect.y + inputRect.h / 2,
+        inputRect.w - 64,
+        isRoomIdValid ? PALETTE.inkPrimary : PALETTE.inkMuted,
+        isRoomIdValid ? '700 15px monospace' : '500 12px sans-serif'
+      );
+      drawEllipsisText(
+        ctx,
+        isRoomIdValid ? '修改' : '输入',
+        inputRect.x + inputRect.w - 12,
+        inputRect.y + inputRect.h / 2,
+        44,
+        isRoomIdValid ? PALETTE.teal : PALETTE.cinnabar,
+        '600 11px sans-serif',
+        'right'
+      );
+
+      const openRoomIdInput = (autoSubmit: boolean) => {
+        promptEditableModal(
+          '设置 6 位数字房间号',
+          this.draftRoomId,
+          '请输入 6 位纯数字，例如 888666',
+          (val) => {
+            const clean = val.trim();
+            if (!/^\d{6}$/.test(clean)) {
+              this.draftRoomId = clean.replace(/\D/g, '').slice(0, 6);
+              showToast('房间号必须为 6 位纯数字');
+              this.markDirty();
+              return;
+            }
+            this.draftRoomId = clean;
+            if (autoSubmit) {
+              this.online.createRoom(
+                this.draftRoomId,
+                this.draftGameType,
+                this.draftJunqiSub,
+                this.draftIsPublic,
+                this.draftXiangqiSub
+              );
+            }
+            this.markDirty();
+          }
+        );
+      };
+
+      this.ui.addHit('cr-room-id', inputRect, () => openRoomIdInput(false));
 
       drawButton(
         ctx,
@@ -2722,13 +2807,17 @@ export class MiniGameApp {
         { x: bodyRect.x, y: bodyRect.y + bodyRect.h - 42, w: bodyRect.w, h: 40 },
         '立即创建并进入',
         () => {
+          if (!/^\d{6}$/.test(this.draftRoomId)) {
+            openRoomIdInput(true);
+            return;
+          }
           this.online.createRoom(
+            this.draftRoomId,
             this.draftGameType,
             this.draftJunqiSub,
             this.draftIsPublic,
             this.draftXiangqiSub
           );
-          this.modal = 'NONE';
           this.markDirty();
         },
         { bg: PALETTE.cinnabar, border: PALETTE.cinnabar, color: PALETTE.white, fontSize: 13, bold: true }

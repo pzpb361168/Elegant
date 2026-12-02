@@ -163,6 +163,7 @@ export type ClientToServerMessage =
   | { type: 'lobby:subscribe' }
   | {
       type: 'room:create';
+      roomId: string;
       gameType: OnlineGameType;
       xiangqiSubMode?: XiangqiSubMode;
       junqiSubMode?: JunqiSubMode;

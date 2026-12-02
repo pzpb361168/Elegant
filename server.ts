@@ -85,14 +85,8 @@ interface ServerRoom {
 const rooms = new Map<string, ServerRoom>();
 const clients = new Map<WebSocket, ClientSession>();
 
-function generateRoomId(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let id = '';
-  for (let i = 0; i < 6; i++) {
-    id += chars[Math.floor(Math.random() * chars.length)];
-  }
-  if (rooms.has(id)) return generateRoomId();
-  return id;
+function isValidSixDigitRoomId(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^\d{6}$/.test(raw.trim());
 }
 
 function nowTimeStr(): string {
@@ -463,11 +457,23 @@ function handleMessage(session: ClientSession, msg: ClientToServerMessage): void
     }
 
     case 'room:create': {
+      if (!isValidSixDigitRoomId(msg.roomId)) {
+        sendToWs(session.ws, { type: 'room:error', message: '请输入 6 位纯数字房间号' });
+        return;
+      }
+      const roomId = msg.roomId.trim();
+      if (rooms.has(roomId)) {
+        sendToWs(session.ws, {
+          type: 'room:error',
+          message: `房间号「${roomId}」已被占用，请更换其他 6 位数字`,
+        });
+        return;
+      }
+
       if (session.currentRoomId) {
         detachPlayerFromRoom(session, true);
       }
 
-      const roomId = generateRoomId();
       const xiangqiSub: XiangqiSubMode = msg.xiangqiSubMode === 'FLIP' ? 'FLIP' : 'STANDARD';
       const junqiSub: JunqiSubMode = msg.junqiSubMode === 'DEPLOY' ? 'DEPLOY' : 'FLIP';
       const defaultName = `${session.nickname}的${getGameTitle(msg.gameType)}室`;

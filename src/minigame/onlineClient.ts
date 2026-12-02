@@ -655,24 +655,32 @@ export class MiniGameOnlineClient {
   }
 
   public createRoom(
+    roomId: string,
     gameType: OnlineGameType,
     junqiSubMode: JunqiSubMode,
     isPublic: boolean,
     xiangqiSubMode: XiangqiSubMode = 'STANDARD'
-  ): void {
+  ): boolean {
+    const clean = roomId.trim();
+    if (!/^\d{6}$/.test(clean)) {
+      showToast('请输入 6 位纯数字房间号');
+      return false;
+    }
     this.send({
       type: 'room:create',
+      roomId: clean,
       gameType,
       xiangqiSubMode,
       junqiSubMode,
       isPublic,
     });
+    return true;
   }
 
   public joinRoom(roomId: string): void {
-    const clean = roomId.trim().toUpperCase();
-    if (!clean) {
-      showToast('请输入房间号');
+    const clean = roomId.trim();
+    if (!/^\d{6}$/.test(clean)) {
+      showToast('请输入 6 位纯数字房间号');
       return;
     }
     this.send({ type: 'room:join', roomId: clean });

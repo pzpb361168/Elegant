@@ -1,4 +1,5 @@
 export type OnlineGameType = 'GOMOKU' | 'XIANGQI' | 'JUNQI';
+export type XiangqiSubMode = 'STANDARD' | 'FLIP';
 export type JunqiSubMode = 'FLIP' | 'DEPLOY';
 export type RoomStatus = 'WAITING' | 'DEPLOYING' | 'PLAYING' | 'FINISHED';
 
@@ -82,9 +83,11 @@ export interface GomokuOnlineBoardState {
 export interface XiangqiPiece {
   side: XiangqiSide;
   type: XiangqiPieceType;
+  revealed?: boolean;
 }
 
 export interface XiangqiOnlineBoardState {
+  subMode?: XiangqiSubMode;
   board: (XiangqiPiece | null)[][]; // 10x9
   turn: XiangqiSide;
   lastMove: { from: Coord; to: Coord } | null;
@@ -124,6 +127,7 @@ export interface PublicRoomSummary {
   roomId: string;
   roomName: string;
   gameType: OnlineGameType;
+  xiangqiSubMode?: XiangqiSubMode;
   junqiSubMode?: JunqiSubMode;
   status: RoomStatus;
   hostNickname: string;
@@ -136,6 +140,7 @@ export interface SanitizedRoomState {
   roomId: string;
   roomName: string;
   gameType: OnlineGameType;
+  xiangqiSubMode?: XiangqiSubMode;
   junqiSubMode: JunqiSubMode;
   isPublic: boolean;
   status: RoomStatus;
@@ -159,6 +164,7 @@ export type ClientToServerMessage =
   | {
       type: 'room:create';
       gameType: OnlineGameType;
+      xiangqiSubMode?: XiangqiSubMode;
       junqiSubMode?: JunqiSubMode;
       isPublic: boolean;
       roomName?: string;
@@ -173,6 +179,7 @@ export type ClientToServerMessage =
       payload:
         | { kind: 'GOMOKU'; r: number; c: number }
         | { kind: 'XIANGQI'; from: Coord; to: Coord }
+        | { kind: 'XIANGQI_FLIP'; r: number; c: number }
         | { kind: 'JUNQI_FLIP'; r: number; c: number }
         | { kind: 'JUNQI_MOVE'; from: Coord; to: Coord };
     }

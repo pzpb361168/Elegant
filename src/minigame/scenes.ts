@@ -4,6 +4,7 @@ import type {
   JunqiSide,
   JunqiSubMode,
   OnlineGameType,
+  XiangqiSubMode,
 } from '../shared/onlineTypes.ts';
 import {
   countJunqiMines,
@@ -17,7 +18,7 @@ import {
   applyJunqiLocalPreset,
   computeGomokuAIMove,
   computeJunqiAIAction,
-  computeXiangqiAIMove,
+  computeXiangqiAIAction,
   createGomokuSession,
   createJunqiSession,
   createXiangqiSession,
@@ -26,6 +27,7 @@ import {
   stepGomokuLocal,
   stepJunqiFlipLocal,
   stepJunqiMoveLocal,
+  stepXiangqiFlipLocal,
   stepXiangqiLocal,
   swapJunqiLocalSetup,
   undoGomokuLocal,
@@ -68,8 +70,9 @@ const RULES_SECTIONS = [
   '一、五子棋（15×15 标准盘）',
   '黑先白后，先在横、竖或斜向连成五子及以上者获胜；支持 AI 支招提示与悔棋。',
   '',
-  '二、中国象棋（10×9 楚河汉界）',
-  '完整遵循将帅不可照面、蹩马腿、塞象眼、炮打隔山、过河卒可横行及绝杀/困毙判定。',
+  '二、中国象棋（常规对弈 & 象棋翻棋）',
+  '1. 常规模式：完整遵循将帅不可照面、蹩马腿、塞象眼、炮打隔山、过河卒可横行及绝杀/困毙判定。',
+  '2. 翻棋模式：32 枚棋子随机洗牌并暗置在初始棋位；每回合可翻开一枚暗棋，或移动己方已翻开的明棋（将帅/仕士/相象可跨宫过河自由行棋，炮可隔任意一子打明棋），率先擒获敌方将帅或令敌方无子可走者获胜。',
   '',
   '三、陆战军旗（新版核心规则）',
   '1. 排雷前置：必须清空敌方全部 3 颗地雷后，方能拔取敌方军旗。',
@@ -91,6 +94,7 @@ export class MiniGameApp {
   public gomokuMode: PlayMode = 'PVE';
   public gomokuDiff: AIDifficulty = 'MEDIUM';
   public xiangqiMode: PlayMode = 'PVE';
+  public xiangqiSubMode: XiangqiSubMode = 'STANDARD';
   public xiangqiDiff: AIDifficulty = 'MEDIUM';
   public junqiMode: PlayMode = 'PVE';
   public junqiSubMode: JunqiSubMode = 'FLIP';
@@ -98,11 +102,12 @@ export class MiniGameApp {
 
   // Local Sessions
   public gomoku: GomokuLocalSession = createGomokuSession();
-  public xiangqi: XiangqiLocalSession = createXiangqiSession();
+  public xiangqi: XiangqiLocalSession = createXiangqiSession('STANDARD');
   public junqi: JunqiLocalSession = createJunqiSession('FLIP');
 
   // Create Room draft
   public draftGameType: OnlineGameType = 'GOMOKU';
+  public draftXiangqiSub: XiangqiSubMode = 'STANDARD';
   public draftJunqiSub: JunqiSubMode = 'FLIP';
   public draftIsPublic = true;
 
@@ -291,15 +296,38 @@ export class MiniGameApp {
       return;
     }
     this.aiTimer = setTimeout(() => {
-      const mv = computeXiangqiAIMove(this.xiangqi.board.board, 'BLACK', this.xiangqiDiff);
-      if (!mv) return;
-      const res = stepXiangqiLocal(this.xiangqi, mv.from, mv.to, 'PVE');
+      const act = computeXiangqiAIAction(this.xiangqi.board, 'BLACK', this.xiangqiDiff);
+      if (!act) return;
+      if (act.kind === 'FLIP') {
+        const res = stepXiangqiFlipLocal(this.xiangqi, act.r, act.c, 'PVE');
+        if (res.ok) {
+          this.xiangqi = res.next;
+          this.ui.pushEffect(
+            res.checked ? 'CHECK' : 'FLIP',
+            act.r,
+            act.c,
+            res.checked ? '将军' : undefined
+          );
+          if (this.xiangqi.board.winner !== null) {
+            soundFX.playVictory();
+            this.stats = recordGameOutcome('XIANGQI', 'LOSS');
+          } else if (res.checked) {
+            soundFX.playCheck();
+          } else {
+            soundFX.playJunqiFlip();
+          }
+          this.markDirty();
+        }
+        return;
+      }
+
+      const res = stepXiangqiLocal(this.xiangqi, act.from, act.to, 'PVE');
       if (res.ok) {
         this.xiangqi = res.next;
         this.ui.pushEffect(
           res.checked ? 'CHECK' : 'MOVE',
-          mv.to.r,
-          mv.to.c,
+          act.to.r,
+          act.to.c,
           res.checked ? '将军' : undefined
         );
         if (this.xiangqi.board.winner !== null) {
@@ -741,26 +769,47 @@ export class MiniGameApp {
 
   private renderXiangqiScene(ctx: CanvasRenderingContext2D, r: Rect): void {
     let y = r.y;
-    const rowH = 30;
-    const halfW = (r.w - 6) / 2;
+    const rowH = 28;
+    const thirdW = (r.w - 10) / 3;
 
     drawSegmented(
       ctx,
       this.ui,
       'xq-mode',
-      { x: r.x, y, w: halfW, h: rowH },
+      { x: r.x, y, w: thirdW, h: rowH },
       [
-        { key: 'PVE', label: '人机对战' },
-        { key: 'PVP', label: '同屏双人' },
+        { key: 'PVE', label: '人机' },
+        { key: 'PVP', label: '双人' },
       ],
       this.xiangqiMode,
       (k) => {
         this.xiangqiMode = k as PlayMode;
-        this.xiangqi = createXiangqiSession();
+        this.xiangqi = createXiangqiSession(this.xiangqiSubMode);
         this.clearAiTimer();
         soundFX.playSelect();
         this.markDirty();
-      }
+      },
+      10
+    );
+
+    drawSegmented(
+      ctx,
+      this.ui,
+      'xq-sub',
+      { x: r.x + thirdW + 5, y, w: thirdW, h: rowH },
+      [
+        { key: 'STANDARD', label: '常规' },
+        { key: 'FLIP', label: '翻棋' },
+      ],
+      this.xiangqiSubMode,
+      (k) => {
+        this.xiangqiSubMode = k as XiangqiSubMode;
+        this.xiangqi = createXiangqiSession(this.xiangqiSubMode);
+        this.clearAiTimer();
+        soundFX.playSelect();
+        this.markDirty();
+      },
+      10
     );
 
     if (this.xiangqiMode === 'PVE') {
@@ -768,29 +817,40 @@ export class MiniGameApp {
         ctx,
         this.ui,
         'xq-diff',
-        { x: r.x + halfW + 6, y, w: halfW, h: rowH },
+        { x: r.x + (thirdW + 5) * 2, y, w: thirdW, h: rowH },
         [
-          { key: 'EASY', label: '初级' },
-          { key: 'MEDIUM', label: '中级' },
-          { key: 'HARD', label: '高级' },
+          { key: 'EASY', label: '初' },
+          { key: 'MEDIUM', label: '中' },
+          { key: 'HARD', label: '高' },
         ],
         this.xiangqiDiff,
         (k) => {
           this.xiangqiDiff = k as AIDifficulty;
           soundFX.playSelect();
           this.markDirty();
-        }
+        },
+        10
       );
     } else {
-      fillRoundRect(ctx, r.x + halfW + 6, y, halfW, rowH, 8, PALETTE.bgCard, PALETTE.lineHairline, 1);
+      fillRoundRect(
+        ctx,
+        r.x + (thirdW + 5) * 2,
+        y,
+        thirdW,
+        rowH,
+        8,
+        PALETTE.bgCard,
+        PALETTE.lineHairline,
+        1
+      );
       drawEllipsisText(
         ctx,
         `回合 ${this.xiangqi.board.stepCount}`,
-        r.x + halfW + 6 + halfW / 2,
+        r.x + (thirdW + 5) * 2 + thirdW / 2,
         y + rowH / 2,
-        halfW - 10,
+        thirdW - 8,
         PALETTE.inkMuted,
-        '600 11px monospace',
+        '600 10px monospace',
         'center',
         'middle'
       );
@@ -798,16 +858,22 @@ export class MiniGameApp {
     y += rowH + 6;
 
     const b = this.xiangqi.board;
+    const isFlipMode = (b.subMode ?? this.xiangqiSubMode) === 'FLIP';
     const checkSuffix = b.inCheckSide && b.winner === null ? ' · 将军！' : '';
+    const turnActionHint = isFlipMode ? '翻棋/走子' : '走子';
     const statusText =
       b.winner === null
         ? (b.turn === 'RED'
-            ? '红方走子'
+            ? `红方${turnActionHint}`
             : this.xiangqiMode === 'PVE'
             ? '雅弈 AI 推演中…'
-            : '黑方走子') + checkSuffix
+            : `黑方${turnActionHint}`) + checkSuffix
         : b.winner === 'RED'
-        ? '红方绝杀获胜！'
+        ? isFlipMode
+          ? '红方夺帅获胜！'
+          : '红方绝杀获胜！'
+        : isFlipMode
+        ? '黑方夺帅获胜！'
         : '黑方绝杀获胜！';
 
     fillRoundRect(
@@ -876,7 +942,7 @@ export class MiniGameApp {
       '重开棋局',
       () => {
         this.clearAiTimer();
-        this.xiangqi = createXiangqiSession();
+        this.xiangqi = createXiangqiSession(this.xiangqiSubMode);
         soundFX.playSelect();
         this.markDirty();
       },
@@ -913,21 +979,24 @@ export class MiniGameApp {
       false,
       canTap,
       (row, col) => {
+        const subMode: XiangqiSubMode = b.subMode ?? this.xiangqiSubMode;
         const p = b.board[row][col];
-        if (p && p.side === b.turn) {
-          this.xiangqi = {
-            ...this.xiangqi,
-            selected: { r: row, c: col },
-            legalTargets: getXiangqiLegalMoves(b.board, row, col),
-          };
-          soundFX.playSelect();
-          this.markDirty();
-          return;
-        }
+
+        // 1. If a piece is currently selected and the tapped cell is a legal move/capture target, execute move
         if (this.xiangqi.selected) {
+          if (this.xiangqi.selected.r === row && this.xiangqi.selected.c === col) {
+            this.xiangqi = { ...this.xiangqi, selected: null, legalTargets: [] };
+            this.markDirty();
+            return;
+          }
           const isTarget = this.xiangqi.legalTargets.some((m) => m.r === row && m.c === col);
           if (isTarget) {
-            const res = stepXiangqiLocal(this.xiangqi, this.xiangqi.selected, { r: row, c: col }, this.xiangqiMode);
+            const res = stepXiangqiLocal(
+              this.xiangqi,
+              this.xiangqi.selected,
+              { r: row, c: col },
+              this.xiangqiMode
+            );
             if (res.ok) {
               this.xiangqi = res.next;
               this.ui.pushEffect(
@@ -956,6 +1025,52 @@ export class MiniGameApp {
               return;
             }
           }
+        }
+
+        // 2. In FLIP mode, tapping an unrevealed piece flips it immediately
+        if (subMode === 'FLIP' && p && p.revealed === false) {
+          const res = stepXiangqiFlipLocal(this.xiangqi, row, col, this.xiangqiMode);
+          if (res.ok) {
+            this.xiangqi = res.next;
+            this.ui.pushEffect(
+              res.checked ? 'CHECK' : 'FLIP',
+              row,
+              col,
+              res.checked ? '将军' : undefined
+            );
+            if (this.xiangqi.board.winner !== null) {
+              soundFX.playVictory();
+              if (this.xiangqiMode === 'PVE') {
+                this.stats = recordGameOutcome(
+                  'XIANGQI',
+                  this.xiangqi.board.winner === 'RED' ? 'WIN' : 'LOSS'
+                );
+              } else {
+                this.stats = recordGameOutcome('XIANGQI', 'WIN');
+              }
+            } else {
+              if (res.checked) soundFX.playCheck();
+              else soundFX.playJunqiFlip();
+              this.scheduleXiangqiAI();
+            }
+            this.markDirty();
+          }
+          return;
+        }
+
+        // 3. Tapping a revealed own piece selects it
+        if (p && p.revealed !== false && p.side === b.turn) {
+          this.xiangqi = {
+            ...this.xiangqi,
+            selected: { r: row, c: col },
+            legalTargets: getXiangqiLegalMoves(b.board, row, col, subMode),
+          };
+          soundFX.playSelect();
+          this.markDirty();
+          return;
+        }
+
+        if (this.xiangqi.selected) {
           this.xiangqi = { ...this.xiangqi, selected: null, legalTargets: [] };
           this.markDirty();
         }
@@ -1747,7 +1862,9 @@ export class MiniGameApp {
         rm.gameType === 'GOMOKU'
           ? '五子棋'
           : rm.gameType === 'XIANGQI'
-          ? '象棋'
+          ? rm.xiangqiSubMode === 'FLIP'
+            ? '象棋·翻棋'
+            : '象棋·常规'
           : rm.junqiSubMode === 'DEPLOY'
           ? '军旗·布阵'
           : '军旗·翻棋';
@@ -1805,11 +1922,19 @@ export class MiniGameApp {
 
     // Room Top Bar: Room ID, Copy, Share, Leave
     fillRoundRect(ctx, r.x, y, r.w, 32, 8, PALETTE.bgCard, PALETTE.lineHairline, 1);
+    const roomGameTitle =
+      room.gameType === 'GOMOKU'
+        ? '五子棋'
+        : room.gameType === 'XIANGQI'
+        ? (room.xiangqi?.subMode ?? room.xiangqiSubMode) === 'FLIP'
+          ? '象棋·翻棋'
+          : '象棋'
+        : room.junqiSubMode === 'DEPLOY'
+        ? '军旗·布阵'
+        : '军旗·翻棋';
     drawEllipsisText(
       ctx,
-      `房号 ${room.roomId} · ${
-        room.gameType === 'GOMOKU' ? '五子棋' : room.gameType === 'XIANGQI' ? '象棋' : '军旗'
-      }`,
+      `房号 ${room.roomId} · ${roomGameTitle}`,
       r.x + 8,
       y + 16,
       r.w - 166,
@@ -2214,6 +2339,7 @@ export class MiniGameApp {
       );
     } else if (room.gameType === 'XIANGQI' && room.xiangqi) {
       const mySide = room.viewerRole === 'SEAT_1' ? 'RED' : 'BLACK';
+      const subMode: XiangqiSubMode = room.xiangqi.subMode ?? room.xiangqiSubMode ?? 'STANDARD';
       renderXiangqiBoard(
         ctx,
         this.ui,
@@ -2225,14 +2351,14 @@ export class MiniGameApp {
         isMyTurn,
         (row, col) => {
           const p = room.xiangqi!.board[row][col];
-          if (p && p.side === mySide) {
-            this.online.state.selectedCoord = { r: row, c: col };
-            this.online.state.legalTargets = getXiangqiLegalMoves(room.xiangqi!.board, row, col);
-            soundFX.playSelect();
-            this.markDirty();
-            return;
-          }
+
           if (os.selectedCoord) {
+            if (os.selectedCoord.r === row && os.selectedCoord.c === col) {
+              this.online.state.selectedCoord = null;
+              this.online.state.legalTargets = [];
+              this.markDirty();
+              return;
+            }
             const isTarget = os.legalTargets.some((m) => m.r === row && m.c === col);
             if (isTarget) {
               this.online.send({
@@ -2240,11 +2366,36 @@ export class MiniGameApp {
                 roomId: room.roomId,
                 payload: { kind: 'XIANGQI', from: os.selectedCoord, to: { r: row, c: col } },
               });
-            } else {
-              this.online.state.selectedCoord = null;
-              this.online.state.legalTargets = [];
-              this.markDirty();
+              return;
             }
+          }
+
+          if (subMode === 'FLIP' && p && p.revealed === false) {
+            this.online.send({
+              type: 'game:move',
+              roomId: room.roomId,
+              payload: { kind: 'XIANGQI_FLIP', r: row, c: col },
+            });
+            return;
+          }
+
+          if (p && p.revealed !== false && p.side === mySide) {
+            this.online.state.selectedCoord = { r: row, c: col };
+            this.online.state.legalTargets = getXiangqiLegalMoves(
+              room.xiangqi!.board,
+              row,
+              col,
+              subMode
+            );
+            soundFX.playSelect();
+            this.markDirty();
+            return;
+          }
+
+          if (os.selectedCoord) {
+            this.online.state.selectedCoord = null;
+            this.online.state.legalTargets = [];
+            this.markDirty();
           }
         }
       );
@@ -2506,7 +2657,26 @@ export class MiniGameApp {
       );
       cy += 48;
 
-      if (this.draftGameType === 'JUNQI') {
+      if (this.draftGameType === 'XIANGQI') {
+        drawEllipsisText(ctx, '象棋玩法', bodyRect.x, cy + 10, bodyRect.w, PALETTE.inkMuted, '600 11px sans-serif');
+        cy += 22;
+        drawSegmented(
+          ctx,
+          this.ui,
+          'cr-xq',
+          { x: bodyRect.x, y: cy, w: bodyRect.w, h: 34 },
+          [
+            { key: 'STANDARD', label: '常规对弈' },
+            { key: 'FLIP', label: '象棋翻棋' },
+          ],
+          this.draftXiangqiSub,
+          (k) => {
+            this.draftXiangqiSub = k as XiangqiSubMode;
+            this.markDirty();
+          }
+        );
+        cy += 48;
+      } else if (this.draftGameType === 'JUNQI') {
         drawEllipsisText(ctx, '军旗玩法', bodyRect.x, cy + 10, bodyRect.w, PALETTE.inkMuted, '600 11px sans-serif');
         cy += 22;
         drawSegmented(
@@ -2552,7 +2722,12 @@ export class MiniGameApp {
         { x: bodyRect.x, y: bodyRect.y + bodyRect.h - 42, w: bodyRect.w, h: 40 },
         '立即创建并进入',
         () => {
-          this.online.createRoom(this.draftGameType, this.draftJunqiSub, this.draftIsPublic);
+          this.online.createRoom(
+            this.draftGameType,
+            this.draftJunqiSub,
+            this.draftIsPublic,
+            this.draftXiangqiSub
+          );
           this.modal = 'NONE';
           this.markDirty();
         },

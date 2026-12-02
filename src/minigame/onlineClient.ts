@@ -7,6 +7,7 @@ import type {
   PublicRoomSummary,
   SanitizedRoomState,
   ServerToClientMessage,
+  XiangqiSubMode,
 } from '../shared/onlineTypes.ts';
 import type { WxSocketTask, WxUserInfo } from './wx.d.ts';
 import {
@@ -598,8 +599,20 @@ export class MiniGameOnlineClient {
           0;
         if (prevRoom && nextStep > prevStep) {
           if (msg.state.gameType === 'GOMOKU') soundFX.playGomokuPlace();
-          else if (msg.state.gameType === 'XIANGQI') soundFX.playXiangqiMove();
-          else soundFX.playJunqiMove();
+          else if (msg.state.gameType === 'XIANGQI') {
+            const xq = msg.state.xiangqi;
+            if (xq?.inCheckSide) {
+              soundFX.playCheck();
+            } else if (
+              xq?.lastMove &&
+              xq.lastMove.from.r === xq.lastMove.to.r &&
+              xq.lastMove.from.c === xq.lastMove.to.c
+            ) {
+              soundFX.playJunqiFlip();
+            } else {
+              soundFX.playXiangqiMove();
+            }
+          } else soundFX.playJunqiMove();
         }
         const winner =
           msg.state.gomoku?.winner ?? msg.state.xiangqi?.winner ?? msg.state.junqi?.winner ?? null;
@@ -641,10 +654,16 @@ export class MiniGameOnlineClient {
     }
   }
 
-  public createRoom(gameType: OnlineGameType, junqiSubMode: JunqiSubMode, isPublic: boolean): void {
+  public createRoom(
+    gameType: OnlineGameType,
+    junqiSubMode: JunqiSubMode,
+    isPublic: boolean,
+    xiangqiSubMode: XiangqiSubMode = 'STANDARD'
+  ): void {
     this.send({
       type: 'room:create',
       gameType,
+      xiangqiSubMode,
       junqiSubMode,
       isPublic,
     });

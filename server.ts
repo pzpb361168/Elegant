@@ -19,11 +19,13 @@ import type {
   ServerToClientMessage,
   SpectatorInfo,
   XiangqiOnlineBoardState,
+  XiangqiSubMode,
 } from './src/shared/onlineTypes.ts';
 import {
   applyGomokuMove,
   applyJunqiFlip,
   applyJunqiMove,
+  applyXiangqiFlip,
   applyXiangqiMove,
   canSwapJunqiSetup,
   cloneGomokuState,
@@ -35,6 +37,7 @@ import {
   createJunqiHalfSetup,
   JUNQI_RANK_NAMES,
   sanitizeJunqiStateForViewer,
+  sanitizeXiangqiStateForViewer,
   type ServerJunqiState,
 } from './src/shared/gameRules.ts';
 
@@ -61,6 +64,7 @@ interface ServerRoom {
   roomId: string;
   roomName: string;
   gameType: OnlineGameType;
+  xiangqiSubMode: XiangqiSubMode;
   junqiSubMode: JunqiSubMode;
   isPublic: boolean;
   status: RoomStatus;
@@ -177,7 +181,7 @@ function buildInitialGameStateForRoom(room: ServerRoom): void {
     room.xiangqi = undefined;
     room.junqi = undefined;
   } else if (room.gameType === 'XIANGQI') {
-    room.xiangqi = createInitialXiangqiState();
+    room.xiangqi = createInitialXiangqiState(room.xiangqiSubMode);
     room.gomoku = undefined;
     room.junqi = undefined;
   } else {
@@ -210,6 +214,7 @@ function sanitizeRoomForPlayer(room: ServerRoom, playerId: string): SanitizedRoo
     roomId: room.roomId,
     roomName: room.roomName,
     gameType: room.gameType,
+    xiangqiSubMode: room.xiangqiSubMode,
     junqiSubMode: room.junqiSubMode,
     isPublic: room.isPublic,
     status: room.status,
@@ -221,7 +226,9 @@ function sanitizeRoomForPlayer(room: ServerRoom, playerId: string): SanitizedRoo
     moveLogs: [...room.moveLogs],
     chatMessages: [...room.chatMessages],
     gomoku: room.gomoku,
-    xiangqi: room.xiangqi,
+    xiangqi: room.xiangqi
+      ? sanitizeXiangqiStateForViewer(room.xiangqi, room.status)
+      : undefined,
     junqi: room.junqi
       ? sanitizeJunqiStateForViewer(room.junqi, viewerRole, room.status)
       : undefined,
@@ -238,6 +245,7 @@ function getPublicRoomSummaries(): PublicRoomSummary[] {
       roomId: room.roomId,
       roomName: room.roomName,
       gameType: room.gameType,
+      xiangqiSubMode: room.gameType === 'XIANGQI' ? room.xiangqiSubMode : undefined,
       junqiSubMode: room.gameType === 'JUNQI' ? room.junqiSubMode : undefined,
       status: room.status,
       hostNickname: room.seat1.nickname || room.seat2.nickname || '棋室房主',
@@ -460,12 +468,14 @@ function handleMessage(session: ClientSession, msg: ClientToServerMessage): void
       }
 
       const roomId = generateRoomId();
+      const xiangqiSub: XiangqiSubMode = msg.xiangqiSubMode === 'FLIP' ? 'FLIP' : 'STANDARD';
       const junqiSub: JunqiSubMode = msg.junqiSubMode === 'DEPLOY' ? 'DEPLOY' : 'FLIP';
       const defaultName = `${session.nickname}的${getGameTitle(msg.gameType)}室`;
       const room: ServerRoom = {
         roomId,
         roomName: (msg.roomName || defaultName).trim().slice(0, 24) || defaultName,
         gameType: msg.gameType,
+        xiangqiSubMode: xiangqiSub,
         junqiSubMode: junqiSub,
         isPublic: msg.isPublic,
         status: 'WAITING',
@@ -728,6 +738,29 @@ function handleMessage(session: ClientSession, msg: ClientToServerMessage): void
               : '棋局结束：白方五子连珠胜出！';
           addSystemChat(room, winText);
         }
+      } else if (p.kind === 'XIANGQI_FLIP' && room.gameType === 'XIANGQI' && room.xiangqi) {
+        const side = role === 'SEAT_1' ? 'RED' : 'BLACK';
+        const res = applyXiangqiFlip(room.xiangqi, side, p.r, p.c);
+        if (!res.ok) {
+          sendToWs(session.ws, { type: 'room:error', message: res.error });
+          return;
+        }
+        room.history.push({ xiangqi: cloneXiangqiState(room.xiangqi) });
+        room.xiangqi = res.next;
+        room.pendingRequest = null;
+        room.moveLogs.unshift({
+          step: room.moveLogs.length + 1,
+          actor: actorLabel,
+          description: res.desc,
+          timestamp: nowTimeStr(),
+        });
+        if (room.xiangqi.winner !== null) {
+          room.status = 'FINISHED';
+          addSystemChat(
+            room,
+            room.xiangqi.winner === 'RED' ? '棋局结束：红方获胜！' : '棋局结束：黑方获胜！'
+          );
+        }
       } else if (p.kind === 'XIANGQI' && room.gameType === 'XIANGQI' && room.xiangqi) {
         const side = role === 'SEAT_1' ? 'RED' : 'BLACK';
         const res = applyXiangqiMove(room.xiangqi, side, p.from, p.to);
@@ -746,9 +779,16 @@ function handleMessage(session: ClientSession, msg: ClientToServerMessage): void
         });
         if (room.xiangqi.winner !== null) {
           room.status = 'FINISHED';
+          const isFlip = (room.xiangqi.subMode ?? room.xiangqiSubMode) === 'FLIP';
           addSystemChat(
             room,
-            room.xiangqi.winner === 'RED' ? '棋局结束：红方绝杀获胜！' : '棋局结束：黑方绝杀获胜！'
+            room.xiangqi.winner === 'RED'
+              ? isFlip
+                ? '棋局结束：红方夺帅获胜！'
+                : '棋局结束：红方绝杀获胜！'
+              : isFlip
+              ? '棋局结束：黑方夺帅获胜！'
+              : '棋局结束：黑方绝杀获胜！'
           );
         }
       } else if (p.kind === 'JUNQI_FLIP' && room.gameType === 'JUNQI' && room.junqi) {

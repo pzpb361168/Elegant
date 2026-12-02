@@ -8,11 +8,13 @@ import type {
   XiangqiOnlineBoardState,
   XiangqiPieceType,
   XiangqiSide,
+  XiangqiSubMode,
 } from '../shared/onlineTypes.ts';
 import {
   applyGomokuMove,
   applyJunqiFlip,
   applyJunqiMove,
+  applyXiangqiFlip,
   applyXiangqiMove,
   canSwapJunqiSetup,
   cloneGomokuState,
@@ -251,9 +253,11 @@ export interface XiangqiLocalSession {
   legalTargets: Coord[];
 }
 
-export function createXiangqiSession(): XiangqiLocalSession {
+export function createXiangqiSession(
+  subMode: XiangqiSubMode = 'STANDARD'
+): XiangqiLocalSession {
   return {
-    board: createInitialXiangqiState(),
+    board: createInitialXiangqiState(subMode),
     history: [],
     logs: [],
     selected: null,
@@ -266,7 +270,7 @@ function evaluateXiangqiBoard(board: XiangqiOnlineBoardState['board']): number {
   for (let r = 0; r < XIANGQI_ROWS; r++) {
     for (let c = 0; c < XIANGQI_COLS; c++) {
       const p = board[r][c];
-      if (!p) continue;
+      if (!p || p.revealed === false) continue;
       let val = XIANGQI_VALUES[p.type];
       if (p.type === 'S') {
         const crossed = p.side === 'BLACK' ? r >= 5 : r <= 4;
@@ -281,11 +285,11 @@ function evaluateXiangqiBoard(board: XiangqiOnlineBoardState['board']): number {
   return score;
 }
 
-
 export function computeXiangqiAIMove(
   stateBoard: XiangqiOnlineBoardState['board'],
   side: XiangqiSide,
-  difficulty: AIDifficulty
+  difficulty: AIDifficulty,
+  subMode: XiangqiSubMode = 'STANDARD'
 ): { from: Coord; to: Coord } | null {
   const board = stateBoard.map((row) => row.map((p) => (p ? { ...p } : null)));
   const getAllMoves = (s: XiangqiSide) => {
@@ -293,8 +297,8 @@ export function computeXiangqiAIMove(
     for (let r = 0; r < XIANGQI_ROWS; r++) {
       for (let c = 0; c < XIANGQI_COLS; c++) {
         const p = board[r][c];
-        if (p && p.side === s) {
-          for (const to of getXiangqiLegalMoves(board, r, c)) {
+        if (p && p.revealed !== false && p.side === s) {
+          for (const to of getXiangqiLegalMoves(board, r, c, subMode)) {
             out.push({ from: { r, c }, to });
           }
         }
@@ -387,6 +391,120 @@ export function computeXiangqiAIMove(
     }
   }
   return chosen;
+}
+
+export function computeXiangqiAIAction(
+  state: XiangqiOnlineBoardState,
+  side: XiangqiSide,
+  difficulty: AIDifficulty
+): { kind: 'FLIP'; r: number; c: number } | { kind: 'MOVE'; from: Coord; to: Coord } | null {
+  const subMode: XiangqiSubMode = state.subMode ?? 'STANDARD';
+  if (subMode === 'STANDARD') {
+    const mv = computeXiangqiAIMove(state.board, side, difficulty, 'STANDARD');
+    return mv ? { kind: 'MOVE', from: mv.from, to: mv.to } : null;
+  }
+
+  const board = state.board;
+  const opp: XiangqiSide = side === 'RED' ? 'BLACK' : 'RED';
+  const unrevealed: Coord[] = [];
+  const moves: { from: Coord; to: Coord; score: number }[] = [];
+  let revealedOwnCount = 0;
+
+  // Build enemy attack map on currently revealed cells
+  const enemyAttacked = new Set<string>();
+  for (let r = 0; r < XIANGQI_ROWS; r++) {
+    for (let c = 0; c < XIANGQI_COLS; c++) {
+      const p = board[r][c];
+      if (p && p.revealed !== false && p.side === opp) {
+        for (const m of getXiangqiLegalMoves(board, r, c, 'FLIP')) {
+          enemyAttacked.add(`${m.r},${m.c}`);
+        }
+      }
+    }
+  }
+
+  for (let r = 0; r < XIANGQI_ROWS; r++) {
+    for (let c = 0; c < XIANGQI_COLS; c++) {
+      const p = board[r][c];
+      if (!p) continue;
+      if (p.revealed === false) {
+        unrevealed.push({ r, c });
+        continue;
+      }
+      if (p.side !== side) continue;
+      revealedOwnCount++;
+      const selfThreatened = enemyAttacked.has(`${r},${c}`);
+      const legal = getXiangqiLegalMoves(board, r, c, 'FLIP');
+      for (const to of legal) {
+        const target = board[to.r][to.c];
+        let score = (Math.random() - 0.5) * (difficulty === 'EASY' ? 90 : 18);
+        if (target && target.revealed !== false && target.side === opp) {
+          score += XIANGQI_VALUES[target.type] * 1.15;
+        }
+        if (selfThreatened && !enemyAttacked.has(`${to.r},${to.c}`)) {
+          score += XIANGQI_VALUES[p.type] * 0.85;
+        }
+        if (enemyAttacked.has(`${to.r},${to.c}`)) {
+          score -= XIANGQI_VALUES[p.type] * 0.75;
+        }
+        moves.push({ from: { r, c }, to, score });
+      }
+    }
+  }
+
+  moves.sort((a, b) => b.score - a.score);
+  const bestMove = moves[0] ?? null;
+
+  // High-value capture or escaping threat takes priority over flipping
+  if (bestMove && bestMove.score >= 160) {
+    return { kind: 'MOVE', from: bestMove.from, to: bestMove.to };
+  }
+
+  // Otherwise flip an unrevealed piece if available and beneficial
+  if (unrevealed.length > 0 && (revealedOwnCount < 4 || !bestMove || Math.random() < 0.72)) {
+    const pick = unrevealed[Math.floor(Math.random() * unrevealed.length)];
+    return { kind: 'FLIP', r: pick.r, c: pick.c };
+  }
+
+  if (bestMove) {
+    return { kind: 'MOVE', from: bestMove.from, to: bestMove.to };
+  }
+
+  if (unrevealed.length > 0) {
+    const pick = unrevealed[Math.floor(Math.random() * unrevealed.length)];
+    return { kind: 'FLIP', r: pick.r, c: pick.c };
+  }
+
+  return null;
+}
+
+export function stepXiangqiFlipLocal(
+  session: XiangqiLocalSession,
+  r: number,
+  c: number,
+  playMode: PlayMode
+): { ok: true; next: XiangqiLocalSession; checked: boolean } | { ok: false; error: string } {
+  const actorSide = session.board.turn;
+  const res = applyXiangqiFlip(session.board, actorSide, r, c);
+  if (!res.ok) return res;
+
+  const actor =
+    actorSide === 'RED' ? '红方' : playMode === 'PVE' ? '黑方(AI)' : '黑方';
+
+  return {
+    ok: true,
+    checked: res.next.inCheckSide !== null,
+    next: {
+      board: res.next,
+      history: [...session.history, cloneXiangqiState(session.board)],
+      logs: [
+        { step: session.logs.length + 1, actor, description: res.desc, timestamp: nowTime() },
+        ...session.logs,
+      ].slice(0, 40),
+      selected: null,
+      legalTargets: [],
+    },
+  };
 }
 
 export function stepXiangqiLocal(

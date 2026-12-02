@@ -12,6 +12,7 @@ import type {
   XiangqiPiece,
   XiangqiPieceType,
   XiangqiSide,
+  XiangqiSubMode,
 } from './onlineTypes.ts';
 
 // ============================================================================
@@ -126,31 +127,55 @@ export const XIANGQI_PIECE_LABELS: Record<XiangqiSide, Record<XiangqiPieceType, 
   BLACK: { G: '將', A: '士', E: '象', H: '馬', R: '車', C: '砲', S: '卒' },
 };
 
-export function createInitialXiangqiState(): XiangqiOnlineBoardState {
+export function createInitialXiangqiState(
+  subMode: XiangqiSubMode = 'STANDARD'
+): XiangqiOnlineBoardState {
   const board: (XiangqiPiece | null)[][] = Array.from({ length: XIANGQI_ROWS }, () =>
     Array(XIANGQI_COLS).fill(null)
   );
   const setupBackRow = (r: number, side: XiangqiSide) => {
     const order: XiangqiPieceType[] = ['R', 'H', 'E', 'A', 'G', 'A', 'E', 'H', 'R'];
     order.forEach((type, c) => {
-      board[r][c] = { side, type };
+      board[r][c] = { side, type, revealed: true };
     });
   };
   setupBackRow(0, 'BLACK');
-  board[2][1] = { side: 'BLACK', type: 'C' };
-  board[2][7] = { side: 'BLACK', type: 'C' };
+  board[2][1] = { side: 'BLACK', type: 'C', revealed: true };
+  board[2][7] = { side: 'BLACK', type: 'C', revealed: true };
   [0, 2, 4, 6, 8].forEach((c) => {
-    board[3][c] = { side: 'BLACK', type: 'S' };
+    board[3][c] = { side: 'BLACK', type: 'S', revealed: true };
   });
 
   setupBackRow(9, 'RED');
-  board[7][1] = { side: 'RED', type: 'C' };
-  board[7][7] = { side: 'RED', type: 'C' };
+  board[7][1] = { side: 'RED', type: 'C', revealed: true };
+  board[7][7] = { side: 'RED', type: 'C', revealed: true };
   [0, 2, 4, 6, 8].forEach((c) => {
-    board[6][c] = { side: 'RED', type: 'S' };
+    board[6][c] = { side: 'RED', type: 'S', revealed: true };
   });
 
+  if (subMode === 'FLIP') {
+    const coords: Coord[] = [];
+    const pool: XiangqiPiece[] = [];
+    for (let r = 0; r < XIANGQI_ROWS; r++) {
+      for (let c = 0; c < XIANGQI_COLS; c++) {
+        const p = board[r][c];
+        if (p) {
+          coords.push({ r, c });
+          pool.push({ side: p.side, type: p.type, revealed: false });
+        }
+      }
+    }
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    coords.forEach((pos, idx) => {
+      board[pos.r][pos.c] = pool[idx];
+    });
+  }
+
   return {
+    subMode,
     board,
     turn: 'RED',
     lastMove: null,
@@ -164,6 +189,7 @@ export function createInitialXiangqiState(): XiangqiOnlineBoardState {
 
 export function cloneXiangqiState(state: XiangqiOnlineBoardState): XiangqiOnlineBoardState {
   return {
+    subMode: state.subMode ?? 'STANDARD',
     board: state.board.map((row) => row.map((cell) => (cell ? { ...cell } : null))),
     turn: state.turn,
     lastMove: state.lastMove
@@ -177,6 +203,28 @@ export function cloneXiangqiState(state: XiangqiOnlineBoardState): XiangqiOnline
   };
 }
 
+export function sanitizeXiangqiStateForViewer(
+  state: XiangqiOnlineBoardState,
+  roomStatus: RoomStatus
+): XiangqiOnlineBoardState {
+  const cloned = cloneXiangqiState(state);
+  if (cloned.subMode === 'FLIP' && roomStatus !== 'FINISHED') {
+    for (let r = 0; r < XIANGQI_ROWS; r++) {
+      for (let c = 0; c < XIANGQI_COLS; c++) {
+        const p = cloned.board[r][c];
+        if (p && p.revealed === false) {
+          cloned.board[r][c] = {
+            side: 'RED',
+            type: 'S',
+            revealed: false,
+          };
+        }
+      }
+    }
+  }
+  return cloned;
+}
+
 function inXiangqiBounds(r: number, c: number): boolean {
   return r >= 0 && r < XIANGQI_ROWS && c >= 0 && c < XIANGQI_COLS;
 }
@@ -186,16 +234,27 @@ function inPalace(r: number, c: number, side: XiangqiSide): boolean {
   return side === 'BLACK' ? r >= 0 && r <= 2 : r >= 7 && r <= 9;
 }
 
-function getPseudoXiangqiMoves(board: (XiangqiPiece | null)[][], r: number, c: number): Coord[] {
+function getPseudoXiangqiMoves(
+  board: (XiangqiPiece | null)[][],
+  r: number,
+  c: number,
+  subMode: XiangqiSubMode = 'STANDARD'
+): Coord[] {
   const piece = board[r][c];
-  if (!piece) return [];
+  if (!piece || piece.revealed === false) return [];
   const { side, type } = piece;
   const moves: Coord[] = [];
+
+  const canCaptureOrEnter = (target: XiangqiPiece | null): boolean => {
+    if (!target) return true;
+    if (target.revealed === false) return false;
+    return target.side !== side;
+  };
 
   const addIfValid = (nr: number, nc: number) => {
     if (!inXiangqiBounds(nr, nc)) return;
     const target = board[nr][nc];
-    if (!target || target.side !== side) moves.push({ r: nr, c: nc });
+    if (canCaptureOrEnter(target)) moves.push({ r: nr, c: nc });
   };
 
   if (type === 'G') {
@@ -207,7 +266,7 @@ function getPseudoXiangqiMoves(board: (XiangqiPiece | null)[][], r: number, c: n
     ]) {
       const nr = r + dr;
       const nc = c + dc;
-      if (inPalace(nr, nc, side)) addIfValid(nr, nc);
+      if (subMode === 'FLIP' || inPalace(nr, nc, side)) addIfValid(nr, nc);
     }
   } else if (type === 'A') {
     for (const [dr, dc] of [
@@ -218,7 +277,7 @@ function getPseudoXiangqiMoves(board: (XiangqiPiece | null)[][], r: number, c: n
     ]) {
       const nr = r + dr;
       const nc = c + dc;
-      if (inPalace(nr, nc, side)) addIfValid(nr, nc);
+      if (subMode === 'FLIP' || inPalace(nr, nc, side)) addIfValid(nr, nc);
     }
   } else if (type === 'E') {
     for (const [dr, dc] of [
@@ -230,8 +289,10 @@ function getPseudoXiangqiMoves(board: (XiangqiPiece | null)[][], r: number, c: n
       const nr = r + dr;
       const nc = c + dc;
       if (!inXiangqiBounds(nr, nc)) continue;
-      if (side === 'BLACK' && nr > 4) continue;
-      if (side === 'RED' && nr < 5) continue;
+      if (subMode !== 'FLIP') {
+        if (side === 'BLACK' && nr > 4) continue;
+        if (side === 'RED' && nr < 5) continue;
+      }
       if (board[r + dr / 2][c + dc / 2] === null) addIfValid(nr, nc);
     }
   } else if (type === 'H') {
@@ -263,7 +324,7 @@ function getPseudoXiangqiMoves(board: (XiangqiPiece | null)[][], r: number, c: n
         const target = board[nr][nc];
         if (!target) moves.push({ r: nr, c: nc });
         else {
-          if (target.side !== side) moves.push({ r: nr, c: nc });
+          if (target.revealed !== false && target.side !== side) moves.push({ r: nr, c: nc });
           break;
         }
         nr += dr;
@@ -287,7 +348,7 @@ function getPseudoXiangqiMoves(board: (XiangqiPiece | null)[][], r: number, c: n
           else jumped = true;
         } else {
           if (target) {
-            if (target.side !== side) moves.push({ r: nr, c: nc });
+            if (target.revealed !== false && target.side !== side) moves.push({ r: nr, c: nc });
             break;
           }
         }
@@ -298,7 +359,7 @@ function getPseudoXiangqiMoves(board: (XiangqiPiece | null)[][], r: number, c: n
   } else if (type === 'S') {
     const forward = side === 'RED' ? -1 : 1;
     addIfValid(r + forward, c);
-    const crossed = side === 'RED' ? r <= 4 : r >= 5;
+    const crossed = subMode === 'FLIP' || (side === 'RED' ? r <= 4 : r >= 5);
     if (crossed) {
       addIfValid(r, c - 1);
       addIfValid(r, c + 1);
@@ -313,14 +374,16 @@ function areGeneralsFacing(board: (XiangqiPiece | null)[][]): boolean {
   for (let r = 0; r < XIANGQI_ROWS; r++) {
     for (let c = 3; c <= 5; c++) {
       const p = board[r][c];
-      if (p?.type === 'G') {
+      if (p && p.revealed !== false && p.type === 'G') {
         if (p.side === 'RED') redG = { r, c };
         else blackG = { r, c };
       }
     }
   }
   if (!redG || !blackG || redG.c !== blackG.c) return false;
-  for (let r = blackG.r + 1; r < redG.r; r++) {
+  const topR = Math.min(redG.r, blackG.r);
+  const botR = Math.max(redG.r, blackG.r);
+  for (let r = topR + 1; r < botR; r++) {
     if (board[r][redG.c] !== null) return false;
   }
   return true;
@@ -328,27 +391,32 @@ function areGeneralsFacing(board: (XiangqiPiece | null)[][]): boolean {
 
 export function isXiangqiSideInCheck(
   board: (XiangqiPiece | null)[][],
-  side: XiangqiSide
+  side: XiangqiSide,
+  subMode: XiangqiSubMode = 'STANDARD'
 ): boolean {
-  if (areGeneralsFacing(board)) return true;
+  if (subMode === 'STANDARD' && areGeneralsFacing(board)) return true;
   let gen: Coord | null = null;
   for (let r = 0; r < XIANGQI_ROWS; r++) {
     for (let c = 0; c < XIANGQI_COLS; c++) {
       const p = board[r][c];
-      if (p && p.side === side && p.type === 'G') {
+      if (p && p.revealed !== false && p.side === side && p.type === 'G') {
         gen = { r, c };
         break;
       }
     }
     if (gen) break;
   }
-  if (!gen) return true;
+  if (!gen) return subMode === 'STANDARD';
   const opp: XiangqiSide = side === 'RED' ? 'BLACK' : 'RED';
   for (let r = 0; r < XIANGQI_ROWS; r++) {
     for (let c = 0; c < XIANGQI_COLS; c++) {
       const p = board[r][c];
-      if (p && p.side === opp) {
-        if (getPseudoXiangqiMoves(board, r, c).some((m) => m.r === gen!.r && m.c === gen!.c)) {
+      if (p && p.revealed !== false && p.side === opp) {
+        if (
+          getPseudoXiangqiMoves(board, r, c, subMode).some(
+            (m) => m.r === gen!.r && m.c === gen!.c
+          )
+        ) {
           return true;
         }
       }
@@ -360,17 +428,21 @@ export function isXiangqiSideInCheck(
 export function getXiangqiLegalMoves(
   board: (XiangqiPiece | null)[][],
   r: number,
-  c: number
+  c: number,
+  subMode: XiangqiSubMode = 'STANDARD'
 ): Coord[] {
   const piece = board[r][c];
-  if (!piece) return [];
-  const pseudo = getPseudoXiangqiMoves(board, r, c);
+  if (!piece || piece.revealed === false) return [];
+  const pseudo = getPseudoXiangqiMoves(board, r, c, subMode);
+  if (subMode === 'FLIP') {
+    return pseudo;
+  }
   const legal: Coord[] = [];
   for (const target of pseudo) {
     const saved = board[target.r][target.c];
     board[target.r][target.c] = piece;
     board[r][c] = null;
-    const check = isXiangqiSideInCheck(board, piece.side);
+    const check = isXiangqiSideInCheck(board, piece.side, subMode);
     board[r][c] = piece;
     board[target.r][target.c] = saved;
     if (!check) legal.push(target);
@@ -378,16 +450,71 @@ export function getXiangqiLegalMoves(
   return legal;
 }
 
-function hasAnyXiangqiMove(board: (XiangqiPiece | null)[][], side: XiangqiSide): boolean {
+function hasAnyXiangqiMove(
+  board: (XiangqiPiece | null)[][],
+  side: XiangqiSide,
+  subMode: XiangqiSubMode = 'STANDARD'
+): boolean {
   for (let r = 0; r < XIANGQI_ROWS; r++) {
     for (let c = 0; c < XIANGQI_COLS; c++) {
       const p = board[r][c];
-      if (p && p.side === side && getXiangqiLegalMoves(board, r, c).length > 0) {
+      if (subMode === 'FLIP' && p && p.revealed === false) {
+        return true;
+      }
+      if (
+        p &&
+        p.revealed !== false &&
+        p.side === side &&
+        getXiangqiLegalMoves(board, r, c, subMode).length > 0
+      ) {
         return true;
       }
     }
   }
   return false;
+}
+
+export function applyXiangqiFlip(
+  state: XiangqiOnlineBoardState,
+  side: XiangqiSide,
+  r: number,
+  c: number
+): { ok: true; next: XiangqiOnlineBoardState; desc: string } | { ok: false; error: string } {
+  const subMode: XiangqiSubMode = state.subMode ?? 'STANDARD';
+  if (subMode !== 'FLIP') return { ok: false, error: '当前不是象棋翻棋模式' };
+  if (state.winner !== null) return { ok: false, error: '对局已结束' };
+  if (state.turn !== side) return { ok: false, error: '尚未轮到您行棋' };
+  if (!inXiangqiBounds(r, c)) return { ok: false, error: '棋子坐标越界' };
+
+  const target = state.board[r][c];
+  if (!target || target.revealed !== false) {
+    return { ok: false, error: '请选择未翻开的暗棋' };
+  }
+
+  const next = cloneXiangqiState(state);
+  const flipped = next.board[r][c]!;
+  flipped.revealed = true;
+  next.lastMove = { from: { r, c }, to: { r, c } };
+  next.stepCount += 1;
+
+  const sideTag = flipped.side === 'RED' ? '红' : '黑';
+  const pieceChar = XIANGQI_PIECE_LABELS[flipped.side][flipped.type];
+  const desc = `翻开 (${c + 1},${10 - r}) 为【${sideTag}${pieceChar}】`;
+
+  const nextSide: XiangqiSide = side === 'RED' ? 'BLACK' : 'RED';
+  next.inCheckSide = isXiangqiSideInCheck(next.board, nextSide, 'FLIP')
+    ? nextSide
+    : isXiangqiSideInCheck(next.board, side, 'FLIP')
+      ? side
+      : null;
+
+  if (!hasAnyXiangqiMove(next.board, nextSide, 'FLIP')) {
+    next.winner = side;
+    return { ok: true, next, desc };
+  }
+
+  next.turn = nextSide;
+  return { ok: true, next, desc };
 }
 
 export function applyXiangqiMove(
@@ -396,6 +523,7 @@ export function applyXiangqiMove(
   from: Coord,
   to: Coord
 ): { ok: true; next: XiangqiOnlineBoardState; desc: string } | { ok: false; error: string } {
+  const subMode: XiangqiSubMode = state.subMode ?? 'STANDARD';
   if (state.winner !== null) return { ok: false, error: '对局已结束' };
   if (state.turn !== side) return { ok: false, error: '尚未轮到您行棋' };
   if (!inXiangqiBounds(from.r, from.c) || !inXiangqiBounds(to.r, to.c)) {
@@ -403,9 +531,11 @@ export function applyXiangqiMove(
   }
 
   const moving = state.board[from.r][from.c];
-  if (!moving || moving.side !== side) return { ok: false, error: '请选择己方棋子' };
+  if (!moving || moving.revealed === false || moving.side !== side) {
+    return { ok: false, error: '请选择己方已翻开的棋子' };
+  }
 
-  const legal = getXiangqiLegalMoves(state.board, from.r, from.c);
+  const legal = getXiangqiLegalMoves(state.board, from.r, from.c, subMode);
   if (!legal.some((m) => m.r === to.r && m.c === to.c)) {
     return { ok: false, error: '不符合象棋行棋规则' };
   }
@@ -427,9 +557,16 @@ export function applyXiangqiMove(
   const desc = `${pieceChar} (${from.c + 1},${10 - from.r}) → (${to.c + 1},${10 - to.r})${capNote}`;
 
   const nextSide: XiangqiSide = side === 'RED' ? 'BLACK' : 'RED';
-  next.inCheckSide = isXiangqiSideInCheck(next.board, nextSide) ? nextSide : null;
 
-  if (!hasAnyXiangqiMove(next.board, nextSide)) {
+  if (captured && captured.type === 'G') {
+    next.inCheckSide = null;
+    next.winner = side;
+    return { ok: true, next, desc };
+  }
+
+  next.inCheckSide = isXiangqiSideInCheck(next.board, nextSide, subMode) ? nextSide : null;
+
+  if (!hasAnyXiangqiMove(next.board, nextSide, subMode)) {
     next.winner = side;
     return { ok: true, next, desc };
   }

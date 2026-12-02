@@ -441,44 +441,86 @@ export function renderXiangqiBoard(
       }
 
       if (p) {
-        const isRed = p.side === 'RED';
-        const inCheck = p.type === 'G' && state.inCheckSide === p.side;
         ctx.save();
         ctx.fillStyle = 'rgba(0,0,0,0.24)';
         ctx.beginPath();
         ctx.arc(cx + 1, cy + 2, pieceR, 0, Math.PI * 2);
         ctx.fill();
 
-        const g = ctx.createRadialGradient(cx - pieceR * 0.25, cy - pieceR * 0.25, 2, cx, cy, pieceR);
-        g.addColorStop(0, '#FFFDF7');
-        g.addColorStop(0.75, '#F5E7CC');
-        g.addColorStop(1, '#D6BF96');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(cx, cy, pieceR, 0, Math.PI * 2);
-        ctx.fill();
+        if (p.revealed === false) {
+          const g = ctx.createRadialGradient(
+            cx - pieceR * 0.25,
+            cy - pieceR * 0.25,
+            2,
+            cx,
+            cy,
+            pieceR
+          );
+          g.addColorStop(0, '#795548');
+          g.addColorStop(0.7, '#4E342E');
+          g.addColorStop(1, '#2D1A14');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, pieceR, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.strokeStyle = isSelected
-          ? '#F59E0B'
-          : inCheck
-          ? '#DC2626'
-          : isRed
-          ? '#991B1B'
-          : '#1F2937';
-        ctx.lineWidth = isSelected || inCheck ? 2.5 : 1.5;
-        ctx.stroke();
+          ctx.strokeStyle = isSelected ? '#F59E0B' : '#D97706';
+          ctx.lineWidth = isSelected ? 2.4 : 1.5;
+          ctx.stroke();
 
-        ctx.strokeStyle = isRed ? 'rgba(185, 28, 28, 0.4)' : 'rgba(31, 41, 55, 0.35)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(cx, cy, pieceR * 0.78, 0, Math.PI * 2);
-        ctx.stroke();
+          ctx.strokeStyle = 'rgba(253, 230, 138, 0.5)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(cx, cy, pieceR * 0.76, 0, Math.PI * 2);
+          ctx.stroke();
 
-        ctx.fillStyle = isRed ? '#B91C1C' : '#1F2937';
-        ctx.font = `700 ${Math.round(pieceR * 1.05)}px serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(XIANGQI_PIECE_LABELS[p.side][p.type], cx, cy + 1);
+          ctx.fillStyle = '#FDE68A';
+          ctx.font = `700 ${Math.round(pieceR * 0.92)}px serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('暗', cx, cy + 1);
+        } else {
+          const isRed = p.side === 'RED';
+          const inCheck = p.type === 'G' && state.inCheckSide === p.side;
+
+          const g = ctx.createRadialGradient(
+            cx - pieceR * 0.25,
+            cy - pieceR * 0.25,
+            2,
+            cx,
+            cy,
+            pieceR
+          );
+          g.addColorStop(0, '#FFFDF7');
+          g.addColorStop(0.75, '#F5E7CC');
+          g.addColorStop(1, '#D6BF96');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, pieceR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = isSelected
+            ? '#F59E0B'
+            : inCheck
+            ? '#DC2626'
+            : isRed
+            ? '#991B1B'
+            : '#1F2937';
+          ctx.lineWidth = isSelected || inCheck ? 2.5 : 1.5;
+          ctx.stroke();
+
+          ctx.strokeStyle = isRed ? 'rgba(185, 28, 28, 0.4)' : 'rgba(31, 41, 55, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(cx, cy, pieceR * 0.78, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = isRed ? '#B91C1C' : '#1F2937';
+          ctx.font = `700 ${Math.round(pieceR * 1.05)}px serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(XIANGQI_PIECE_LABELS[p.side][p.type], cx, cy + 1);
+        }
         ctx.restore();
       }
 
